@@ -4,24 +4,51 @@ import {
   Barcode,
   BellRing,
   Building2,
+  Check,
+  Copy,
+  Database,
   History,
   LogOut,
   PackageCheck,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import { useInventory } from '../contexts/InventoryContext';
 import { createStoreWorkspace, joinStoreByInviteCode } from '../lib/inventoryService';
+import { SUPABASE_PROJECT_URL } from '../lib/supabase';
+import schemaSql from '../../supabase/schema.sql?raw';
 
 export function AuthScreen() {
-  const { signInWithGoogle, authError } = useInventory();
-  const [signingIn, setSigningIn] = useState(false);
+  const { signInWithEmail, signUpWithEmail, authError } = useInventory();
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
-  const handleLogin = async () => {
-    setSigningIn(true);
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    setInfoMessage(null);
+    setSubmitting(true);
     try {
-      await signInWithGoogle();
+      if (mode === 'login') {
+        await signInWithEmail(email.trim(), password);
+      } else {
+        const res = await signUpWithEmail(email.trim(), password, displayName);
+        if (res.needsConfirmation) {
+          setInfoMessage(
+            'สมัครสมาชิกสำเร็จแล้ว กรุณาตรวจสอบอีเมลเพื่อยืนยันบัญชีก่อนเข้าสู่ระบบ'
+          );
+          setMode('login');
+        }
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'ไม่สามารถดำเนินการได้');
     } finally {
-      setSigningIn(false);
+      setSubmitting(false);
     }
   };
 
@@ -94,33 +121,118 @@ export function AuthScreen() {
 
           <div className="lg:col-span-5 flex items-center">
             <div className="w-full bg-white border border-slate-200 rounded-2xl p-8">
-              <h2 className="text-xl font-bold text-slate-900 mb-2">
-                เข้าสู่ระบบพนักงานร้านค้า
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg mb-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setLocalError(null);
+                  }}
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  เข้าสู่ระบบ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signup');
+                    setLocalError(null);
+                  }}
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                    mode === 'signup'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  สมัครพนักงานใหม่
+                </button>
+              </div>
+
+              <h2 className="text-xl font-bold text-slate-900 mb-1">
+                {mode === 'login' ? 'เข้าสู่ระบบพนักงานร้านค้า' : 'สร้างบัญชีพนักงานใหม่'}
               </h2>
-              <p className="text-sm text-slate-600 mb-6 leading-relaxed">
-                ลงชื่อเข้าใช้ด้วยบัญชี Google เพื่อสร้างคลังสินค้าของร้าน หรือเข้าร่วมคลังสินค้าด้วยรหัสเชิญจากผู้จัดการร้าน
+              <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+                เชื่อมต่อฐานข้อมูล Supabase เพื่อจัดการสต็อกและอัปเดตข้อมูลแบบ Real-time
               </p>
 
-              {authError && (
+              {(localError || authError) && (
                 <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                  {authError}
+                  {localError || authError}
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleLogin}
-                disabled={signingIn}
-                className="w-full flex items-center justify-center gap-3 px-5 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
-              >
-                <span>{signingIn ? 'กำลังเชื่อมต่อ...' : 'เข้าสู่ระบบด้วย Google'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              {infoMessage && (
+                <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                  {infoMessage}
+                </div>
+              )}
 
-              <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">
-                <p>• รองรับการใช้งานพร้อมกันหลายเครื่องแบบ Real-time</p>
-                <p>• ส่งออกรายงานสต็อกและใบสั่งซื้อเป็นไฟล์ CSV ได้ทันที</p>
-              </div>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {mode === 'signup' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      ชื่อ-นามสกุลพนักงาน
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="เช่น สมชาย ใจดี"
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    อีเมล
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="staff@yourstore.com"
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    รหัสผ่าน {mode === 'signup' && '(อย่างน้อย 6 ตัวอักษร)'}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  <span>
+                    {submitting
+                      ? 'กำลังดำเนินการ...'
+                      : mode === 'login'
+                        ? 'เข้าสู่ระบบ'
+                        : 'สร้างบัญชีพนักงาน'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </form>
             </div>
           </div>
         </div>
@@ -129,8 +241,103 @@ export function AuthScreen() {
   );
 }
 
+export function SchemaSetupScreen() {
+  const { refreshWorkspace, signOutUser } = useInventory();
+  const [copied, setCopied] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const projectRef = SUPABASE_PROJECT_URL.replace('https://', '').split('.')[0];
+  const sqlEditorUrl = `https://supabase.com/dashboard/project/${projectRef}/sql/new`;
+
+  const handleCopySql = async () => {
+    await navigator.clipboard.writeText(schemaSql);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleRecheck = async () => {
+    setChecking(true);
+    try {
+      await refreshWorkspace();
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
+          <span className="text-lg font-bold tracking-tight text-slate-900">StockFlow</span>
+          <button
+            type="button"
+            onClick={signOutUser}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            ออกจากระบบ
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-10 space-y-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+              <Database className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">
+                สร้างตารางฐานข้อมูลใน Supabase (ทำครั้งเดียว)
+              </h1>
+              <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                เชื่อมต่อกับ Supabase สำเร็จแล้ว แต่ยังไม่พบตารางสินค้าและสต็อกในฐานข้อมูล
+                กรุณาคัดลอกคำสั่ง SQL ด้านล่างไปวางและกด Run ใน Supabase SQL Editor
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={handleCopySql}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              {copied ? 'คัดลอก SQL แล้ว' : '1. คัดลอก SQL Script'}
+            </button>
+
+            <a
+              href={sqlEditorUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+            >
+              2. เปิด Supabase SQL Editor
+            </a>
+
+            <button
+              type="button"
+              onClick={handleRecheck}
+              disabled={checking}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
+              3. ตรวจสอบตารางและเข้าใช้งาน
+            </button>
+          </div>
+
+          <pre className="bg-slate-900 text-slate-100 text-[11px] font-mono p-4 rounded-xl overflow-x-auto max-h-80 leading-relaxed">
+            {schemaSql}
+          </pre>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 export function StoreOnboarding() {
-  const { user, signOutUser } = useInventory();
+  const { user, refreshWorkspace, signOutUser } = useInventory();
   const [storeName, setStoreName] = useState('');
   const [branchCode, setBranchCode] = useState('MAIN-01');
   const [inviteCode, setInviteCode] = useState('');
@@ -145,6 +352,7 @@ export function StoreOnboarding() {
     setSubmitting('create');
     try {
       await createStoreWorkspace(user, storeName, branchCode);
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถสร้างคลังสินค้าได้');
     } finally {
@@ -158,6 +366,7 @@ export function StoreOnboarding() {
     setSubmitting('join');
     try {
       await joinStoreByInviteCode(user, inviteCode);
+      await refreshWorkspace();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'ไม่สามารถเข้าร่วมคลังสินค้าได้');
     } finally {

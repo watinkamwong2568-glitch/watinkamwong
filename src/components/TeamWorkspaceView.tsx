@@ -7,7 +7,7 @@ import {
   updateMemberRole,
   updateStoreDetails,
 } from '../lib/inventoryService';
-import type { MemberRole } from '../types/inventory';
+import { formatDateTH, type MemberRole } from '../types/inventory';
 
 interface TeamWorkspaceViewProps {
   onToast: (message: string) => void;
@@ -208,10 +208,8 @@ export function TeamWorkspaceView({ onToast }: TeamWorkspaceViewProps) {
 
           <div className="divide-y divide-slate-100">
             {members.map((member) => {
-              const isSelf = member.uid === user.uid;
-              const joinedText = member.joinedAt
-                ? member.joinedAt.toDate().toLocaleDateString('th-TH')
-                : '-';
+              const isSelf = member.uid === user.id;
+              const joinedText = formatDateTH(member.joinedAt);
               return (
                 <div
                   key={member.id}

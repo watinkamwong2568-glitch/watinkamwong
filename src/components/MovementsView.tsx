@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useInventory } from '../contexts/InventoryContext';
 import { exportCsvFile } from '../lib/inventoryService';
-import { formatNumber, type MovementType } from '../types/inventory';
+import { formatDateTimeTH, formatNumber, type MovementType } from '../types/inventory';
 
 interface MovementsViewProps {
   onToast: (message: string) => void;
@@ -58,7 +58,7 @@ export function MovementsView({ onToast }: MovementsViewProps) {
         'ผู้ดำเนินการ',
       ],
       filtered.map((m) => [
-        m.createdAt ? m.createdAt.toDate().toLocaleString('th-TH') : '-',
+        formatDateTimeTH(m.createdAt),
         TYPE_LABELS[m.type],
         m.productSku,
         m.productName,
@@ -152,12 +152,7 @@ export function MovementsView({ onToast }: MovementsViewProps) {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filtered.map((m) => {
-                  const dateText = m.createdAt
-                    ? m.createdAt.toDate().toLocaleString('th-TH', {
-                        dateStyle: 'short',
-                        timeStyle: 'short',
-                      })
-                    : 'เมื่อสักครู่';
+                  const dateText = formatDateTimeTH(m.createdAt);
                   return (
                     <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-4 align-middle font-mono text-xs text-slate-600 whitespace-nowrap">

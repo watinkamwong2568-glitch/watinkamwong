@@ -1,18 +1,22 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type MemberRole = 'owner' | 'manager' | 'staff';
 
 export type MovementType = 'INITIAL' | 'IN' | 'OUT' | 'ADJUST';
 
 export type StockStatus = 'normal' | 'low' | 'out';
 
+export interface AppUser {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
 export interface UserProfile {
-  uid: string;
+  id: string;
   displayName: string;
   email: string;
-  activeStoreId?: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  activeStoreId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Store {
@@ -21,8 +25,8 @@ export interface Store {
   branchCode: string;
   ownerId: string;
   inviteCode: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StoreMember {
@@ -30,7 +34,7 @@ export interface StoreMember {
   uid: string;
   displayName: string;
   role: MemberRole;
-  joinedAt?: Timestamp;
+  joinedAt?: string;
 }
 
 export interface Product {
@@ -47,8 +51,8 @@ export interface Product {
   location: string;
   supplier: string;
   createdBy: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ProductInput {
@@ -78,7 +82,7 @@ export interface StockMovement {
   note: string;
   performedByUid: string;
   performedByName: string;
-  createdAt?: Timestamp;
+  createdAt?: string;
 }
 
 export function getStockStatus(product: Pick<Product, 'quantity' | 'minStock'>): StockStatus {
@@ -98,4 +102,21 @@ export function formatCurrencyTHB(value: number): string {
 
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat('th-TH').format(value);
+}
+
+export function formatDateTimeTH(iso?: string): string {
+  if (!iso) return 'เมื่อสักครู่';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'เมื่อสักครู่';
+  return d.toLocaleString('th-TH', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
+
+export function formatDateTH(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('th-TH');
 }

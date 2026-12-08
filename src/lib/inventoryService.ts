@@ -1,183 +1,174 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
-} from 'firebase/firestore';
-import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { supabase } from './supabase';
 import type {
+  AppUser,
   MemberRole,
-  MovementType,
   Product,
   ProductInput,
+  StockMovement,
   Store,
+  StoreMember,
   UserProfile,
 } from '../types/inventory';
-
-function generateId(prefix: string): string {
-  const random = Math.random().toString(36).slice(2, 10);
-  const ts = Date.now().toString(36);
-  return `${prefix}-${ts}-${random}`;
-}
-
-function generateInviteCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = 'SF';
-  for (let i = 0; i < 6; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return code;
-}
 
 export function sanitizeStr(value: string, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
-export async function ensureUserProfile(user: User): Promise<UserProfile> {
-  const userRef = doc(db, 'users', user.uid);
-  const path = `users/${user.uid}`;
-  try {
-    const snap = await getDoc(userRef);
-    const displayName = sanitizeStr(user.displayName || user.email?.split('@')[0] || 'พนักงาน', 120);
-    const email = sanitizeStr(user.email || '', 254);
+export function isSchemaMissingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === 'PGRST205' ||
+    e.code === '42P01' ||
+    Boolean(e.message && e.message.includes('schema cache')) ||
+    Boolean(e.message && e.message.includes('does not exist'))
+  );
+}
 
-    if (!snap.exists()) {
-      const payload = {
-        uid: user.uid,
-        displayName,
-        email,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await setDoc(userRef, payload);
-      return {
-        uid: user.uid,
-        displayName,
-        email,
-      };
-    }
+export function mapProductRow(row: Record<string, unknown>): Product {
+  return {
+    id: String(row.id),
+    sku: String(row.sku ?? ''),
+    barcode: String(row.barcode ?? ''),
+    name: String(row.name ?? ''),
+    category: String(row.category ?? ''),
+    unit: String(row.unit ?? ''),
+    quantity: Number(row.quantity ?? 0),
+    minStock: Number(row.min_stock ?? 0),
+    costPrice: Number(row.cost_price ?? 0),
+    sellPrice: Number(row.sell_price ?? 0),
+    location: String(row.location ?? ''),
+    supplier: String(row.supplier ?? ''),
+    createdBy: String(row.created_by ?? ''),
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
 
-    const data = snap.data() as UserProfile;
-    return data;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+export function mapMovementRow(row: Record<string, unknown>): StockMovement {
+  return {
+    id: String(row.id),
+    productId: String(row.product_id),
+    productSku: String(row.product_sku ?? ''),
+    productName: String(row.product_name ?? ''),
+    type: (row.type as StockMovement['type']) || 'IN',
+    delta: Number(row.delta ?? 0),
+    previousQuantity: Number(row.previous_quantity ?? 0),
+    newQuantity: Number(row.new_quantity ?? 0),
+    reference: String(row.reference ?? ''),
+    note: String(row.note ?? ''),
+    performedByUid: String(row.performed_by_uid ?? ''),
+    performedByName: String(row.performed_by_name ?? ''),
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+  };
+}
+
+export function mapStoreRow(row: Record<string, unknown>): Store {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    branchCode: String(row.branch_code ?? ''),
+    ownerId: String(row.owner_id ?? ''),
+    inviteCode: String(row.invite_code ?? ''),
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export function mapMemberRow(row: Record<string, unknown>): StoreMember {
+  const uid = String(row.user_id ?? '');
+  return {
+    id: uid,
+    uid,
+    displayName: String(row.display_name ?? ''),
+    role: (row.role as MemberRole) || 'staff',
+    joinedAt: row.joined_at ? String(row.joined_at) : undefined,
+  };
+}
+
+export async function ensureUserProfile(user: AppUser): Promise<UserProfile> {
+  const { data: existing, error: selectErr } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (selectErr) throw selectErr;
+
+  if (existing) {
+    return {
+      id: existing.id,
+      displayName: existing.display_name,
+      email: existing.email,
+      activeStoreId: existing.active_store_id,
+      createdAt: existing.created_at,
+      updatedAt: existing.updated_at,
+    };
   }
+
+  const displayName = sanitizeStr(user.displayName || user.email.split('@')[0] || 'พนักงาน', 120);
+  const email = sanitizeStr(user.email, 254);
+
+  const { data: inserted, error: insertErr } = await supabase
+    .from('profiles')
+    .insert({
+      id: user.id,
+      display_name: displayName,
+      email,
+    })
+    .select()
+    .single();
+
+  if (insertErr) throw insertErr;
+
+  return {
+    id: inserted.id,
+    displayName: inserted.display_name,
+    email: inserted.email,
+    activeStoreId: inserted.active_store_id,
+    createdAt: inserted.created_at,
+    updatedAt: inserted.updated_at,
+  };
 }
 
 export async function createStoreWorkspace(
-  user: User,
+  user: AppUser,
   storeName: string,
   branchCode: string
 ): Promise<string> {
-  const storeId = generateId('store');
-  const inviteCode = generateInviteCode();
   const cleanName = sanitizeStr(storeName, 120);
   const cleanBranch = sanitizeStr(branchCode, 40);
-  const displayName = sanitizeStr(user.displayName || user.email?.split('@')[0] || 'ผู้จัดการร้าน', 120);
+  const displayName = sanitizeStr(user.displayName || user.email.split('@')[0] || 'ผู้จัดการร้าน', 120);
 
   if (!cleanName || !cleanBranch) {
     throw new Error('กรุณากรอกชื่อร้านค้าและรหัสสาขาให้ครบถ้วน');
   }
 
-  const batch = writeBatch(db);
-  const storeRef = doc(db, 'stores', storeId);
-  const memberRef = doc(db, 'stores', storeId, 'members', user.uid);
-  const inviteRef = doc(db, 'store_invites', inviteCode);
-  const userRef = doc(db, 'users', user.uid);
-
-  batch.set(storeRef, {
-    name: cleanName,
-    branchCode: cleanBranch,
-    ownerId: user.uid,
-    inviteCode,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  const { data, error } = await supabase.rpc('create_store_workspace', {
+    p_name: cleanName,
+    p_branch_code: cleanBranch,
+    p_display_name: displayName,
   });
 
-  batch.set(memberRef, {
-    uid: user.uid,
-    displayName,
-    role: 'owner' as MemberRole,
-    joinedAt: serverTimestamp(),
-  });
-
-  batch.set(inviteRef, {
-    storeId,
-    storeName: cleanName,
-    createdBy: user.uid,
-    active: true,
-    createdAt: serverTimestamp(),
-  });
-
-  batch.update(userRef, {
-    activeStoreId: storeId,
-    updatedAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-    return storeId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}`);
-  }
+  if (error) throw new Error(error.message);
+  return String(data);
 }
 
-export async function joinStoreByInviteCode(user: User, rawCode: string): Promise<string> {
+export async function joinStoreByInviteCode(user: AppUser, rawCode: string): Promise<string> {
   const inviteCode = rawCode.trim().toUpperCase();
   if (!/^[a-zA-Z0-9_-]{4,32}$/.test(inviteCode)) {
     throw new Error('รูปแบบรหัสเชิญไม่ถูกต้อง');
   }
 
-  const inviteRef = doc(db, 'store_invites', inviteCode);
-  let storeId = '';
+  const displayName = sanitizeStr(user.displayName || user.email.split('@')[0] || 'พนักงาน', 120);
 
-  try {
-    const inviteSnap = await getDoc(inviteRef);
-    if (!inviteSnap.exists()) {
-      throw new Error('ไม่พบรหัสเชิญคลังสินค้านี้ กรุณาตรวจสอบอีกครั้ง');
-    }
-    const inviteData = inviteSnap.data() as { storeId: string; active: boolean };
-    if (!inviteData.active) {
-      throw new Error('รหัสเชิญนี้ถูกปิดใช้งานแล้ว');
-    }
-    storeId = inviteData.storeId;
-  } catch (error) {
-    if (error instanceof Error && (error.message.includes('ไม่พบรหัสเชิญ') || error.message.includes('ถูกปิดใช้งาน'))) {
-      throw error;
-    }
-    handleFirestoreError(error, OperationType.GET, `store_invites/${inviteCode}`);
-  }
+  const { data, error } = await supabase.rpc('join_store_by_invite', {
+    p_invite_code: inviteCode,
+    p_display_name: displayName,
+  });
 
-  const displayName = sanitizeStr(user.displayName || user.email?.split('@')[0] || 'พนักงาน', 120);
-  const memberRef = doc(db, 'stores', storeId, 'members', user.uid);
-  const userRef = doc(db, 'users', user.uid);
-
-  try {
-    const existingMember = await getDoc(memberRef);
-    const batch = writeBatch(db);
-    if (!existingMember.exists()) {
-      batch.set(memberRef, {
-        uid: user.uid,
-        displayName,
-        role: 'staff' as MemberRole,
-        joinedAt: serverTimestamp(),
-      });
-    }
-    batch.update(userRef, {
-      activeStoreId: storeId,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
-    return storeId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/members/${user.uid}`);
-  }
+  if (error) throw new Error(error.message);
+  return String(data);
 }
 
 export async function updateStoreDetails(
@@ -190,20 +181,17 @@ export async function updateStoreDetails(
   if (!cleanName || !cleanBranch) {
     throw new Error('กรุณากรอกข้อมูลร้านค้าให้ครบถ้วน');
   }
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'stores', store.id), {
-    name: cleanName,
-    branchCode: cleanBranch,
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(doc(db, 'store_invites', store.inviteCode), {
-    storeName: cleanName,
-  });
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `stores/${store.id}`);
-  }
+
+  const { error } = await supabase
+    .from('stores')
+    .update({
+      name: cleanName,
+      branch_code: cleanBranch,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', store.id);
+
+  if (error) throw new Error(error.message);
 }
 
 export async function updateMemberRole(
@@ -212,93 +200,62 @@ export async function updateMemberRole(
   role: 'manager' | 'staff',
   displayName: string
 ): Promise<void> {
-  const path = `stores/${storeId}/members/${memberId}`;
-  try {
-    await updateDoc(doc(db, 'stores', storeId, 'members', memberId), {
+  const { error } = await supabase
+    .from('store_members')
+    .update({
       role,
-      displayName: sanitizeStr(displayName, 120),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+      display_name: sanitizeStr(displayName, 120),
+    })
+    .eq('store_id', storeId)
+    .eq('user_id', memberId);
+
+  if (error) throw new Error(error.message);
 }
 
 export async function removeStoreMember(storeId: string, memberId: string): Promise<void> {
-  const path = `stores/${storeId}/members/${memberId}`;
-  try {
-    await deleteDoc(doc(db, 'stores', storeId, 'members', memberId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const { error } = await supabase
+    .from('store_members')
+    .delete()
+    .eq('store_id', storeId)
+    .eq('user_id', memberId);
+
+  if (error) throw new Error(error.message);
 }
 
 export async function createProductWithInitialStock(
   storeId: string,
-  user: User,
+  _user: AppUser,
   staffDisplayName: string,
   input: ProductInput
 ): Promise<string> {
-  const productId = generateId('prod');
-  const movementId = generateId('mov');
-
   const sku = sanitizeStr(input.sku, 64);
   const barcode = sanitizeStr(input.barcode, 128);
   const name = sanitizeStr(input.name, 180);
   const category = sanitizeStr(input.category, 80);
   const unit = sanitizeStr(input.unit, 32);
-  const location = sanitizeStr(input.location, 64);
-  const supplier = sanitizeStr(input.supplier, 120);
-  const quantity = Math.max(0, Number(input.quantity) || 0);
-  const minStock = Math.max(0, Number(input.minStock) || 0);
-  const costPrice = Math.max(0, Number(input.costPrice) || 0);
-  const sellPrice = Math.max(0, Number(input.sellPrice) || 0);
 
   if (!sku || !barcode || !name || !category || !unit) {
     throw new Error('กรุณากรอกข้อมูลสินค้าที่จำเป็นให้ครบถ้วน');
   }
 
-  const batch = writeBatch(db);
-  const productRef = doc(db, 'stores', storeId, 'products', productId);
-  const movementRef = doc(db, 'stores', storeId, 'movements', movementId);
-
-  batch.set(productRef, {
-    sku,
-    barcode,
-    name,
-    category,
-    unit,
-    quantity,
-    minStock,
-    costPrice,
-    sellPrice,
-    location,
-    supplier,
-    createdBy: user.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  const { data, error } = await supabase.rpc('create_product_with_initial_stock', {
+    p_store_id: storeId,
+    p_sku: sku,
+    p_barcode: barcode,
+    p_name: name,
+    p_category: category,
+    p_unit: unit,
+    p_quantity: Math.max(0, Number(input.quantity) || 0),
+    p_min_stock: Math.max(0, Number(input.minStock) || 0),
+    p_cost_price: Math.max(0, Number(input.costPrice) || 0),
+    p_sell_price: Math.max(0, Number(input.sellPrice) || 0),
+    p_location: sanitizeStr(input.location, 64),
+    p_supplier: sanitizeStr(input.supplier, 120),
+    p_staff_name: sanitizeStr(staffDisplayName, 120),
   });
 
-  batch.set(movementRef, {
-    productId,
-    productSku: sku,
-    productName: name,
-    type: 'INITIAL' as MovementType,
-    delta: quantity,
-    previousQuantity: 0,
-    newQuantity: quantity,
-    reference: 'INITIAL-STOCK',
-    note: 'บันทึกยอดตั้งต้นสินค้าใหม่เข้าระบบ',
-    performedByUid: user.uid,
-    performedByName: sanitizeStr(staffDisplayName, 120),
-    createdAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-    return productId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `stores/${storeId}/products/${productId}`);
-  }
+  if (error) throw new Error(error.message);
+  return String(data);
 }
 
 export async function updateProductMetadata(
@@ -306,120 +263,71 @@ export async function updateProductMetadata(
   productId: string,
   input: Omit<ProductInput, 'quantity'>
 ): Promise<void> {
-  const path = `stores/${storeId}/products/${productId}`;
-  try {
-    await updateDoc(doc(db, 'stores', storeId, 'products', productId), {
+  const { error } = await supabase
+    .from('products')
+    .update({
       sku: sanitizeStr(input.sku, 64),
       barcode: sanitizeStr(input.barcode, 128),
       name: sanitizeStr(input.name, 180),
       category: sanitizeStr(input.category, 80),
       unit: sanitizeStr(input.unit, 32),
-      minStock: Math.max(0, Number(input.minStock) || 0),
-      costPrice: Math.max(0, Number(input.costPrice) || 0),
-      sellPrice: Math.max(0, Number(input.sellPrice) || 0),
+      min_stock: Math.max(0, Number(input.minStock) || 0),
+      cost_price: Math.max(0, Number(input.costPrice) || 0),
+      sell_price: Math.max(0, Number(input.sellPrice) || 0),
       location: sanitizeStr(input.location, 64),
       supplier: sanitizeStr(input.supplier, 120),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', productId)
+    .eq('store_id', storeId);
+
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteProduct(storeId: string, productId: string): Promise<void> {
-  const path = `stores/${storeId}/products/${productId}`;
-  try {
-    await deleteDoc(doc(db, 'stores', storeId, 'products', productId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  const { error } = await supabase
+    .from('products')
+    .delete()
+    .eq('id', productId)
+    .eq('store_id', storeId);
+
+  if (error) throw new Error(error.message);
 }
 
 export async function recordStockMovement(params: {
   storeId: string;
   productId: string;
   type: 'IN' | 'OUT' | 'ADJUST';
-  amount: number; // For IN/OUT: positive magnitude; For ADJUST: target new quantity
+  amount: number;
   reference: string;
   note: string;
-  user: User;
+  user: AppUser;
   staffDisplayName: string;
 }): Promise<{ previousQuantity: number; newQuantity: number }> {
-  const { storeId, productId, type, amount, reference, note, user, staffDisplayName } = params;
-  const productRef = doc(db, 'stores', storeId, 'products', productId);
-  const movementId = generateId('mov');
-  const movementRef = doc(db, 'stores', storeId, 'movements', movementId);
+  const { storeId, productId, type, amount, reference, note, staffDisplayName } = params;
 
-  try {
-    return await runTransaction(db, async (transaction) => {
-      const productSnap = await transaction.get(productRef);
-      if (!productSnap.exists()) {
-        throw new Error('ไม่พบสินค้านี้ในคลังสินค้า');
-      }
+  const { data, error } = await supabase.rpc('record_stock_movement', {
+    p_store_id: storeId,
+    p_product_id: productId,
+    p_type: type,
+    p_amount: amount,
+    p_reference: sanitizeStr(reference, 100),
+    p_note: sanitizeStr(note, 300),
+    p_staff_name: sanitizeStr(staffDisplayName, 120),
+  });
 
-      const product = productSnap.data() as Product;
-      const previousQuantity = Number(product.quantity) || 0;
-      let delta = 0;
-      let newQuantity = previousQuantity;
+  if (error) throw new Error(error.message);
 
-      if (type === 'IN') {
-        if (amount <= 0) throw new Error('จำนวนรับเข้าต้องมากกว่า 0');
-        delta = amount;
-        newQuantity = previousQuantity + delta;
-      } else if (type === 'OUT') {
-        if (amount <= 0) throw new Error('จำนวนเบิกจ่ายต้องมากกว่า 0');
-        if (amount > previousQuantity) {
-          throw new Error(
-            `สต็อกคงเหลือไม่เพียงพอ (คงเหลือ ${previousQuantity} ${product.unit})`
-          );
-        }
-        delta = -amount;
-        newQuantity = previousQuantity + delta;
-      } else {
-        if (amount < 0) throw new Error('จำนวนปรับยอดต้องไม่ติดลบ');
-        delta = amount - previousQuantity;
-        newQuantity = amount;
-      }
-
-      transaction.update(productRef, {
-        quantity: newQuantity,
-        updatedAt: serverTimestamp(),
-      });
-
-      transaction.set(movementRef, {
-        productId,
-        productSku: product.sku,
-        productName: product.name,
-        type,
-        delta,
-        previousQuantity,
-        newQuantity,
-        reference: sanitizeStr(reference, 100),
-        note: sanitizeStr(note, 300),
-        performedByUid: user.uid,
-        performedByName: sanitizeStr(staffDisplayName, 120),
-        createdAt: serverTimestamp(),
-      });
-
-      return { previousQuantity, newQuantity };
-    });
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('สต็อกคงเหลือไม่เพียงพอ') ||
-        error.message.includes('ต้องมากกว่า') ||
-        error.message.includes('ต้องไม่ติดลบ') ||
-        error.message.includes('ไม่พบสินค้า'))
-    ) {
-      throw error;
-    }
-    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/products/${productId}`);
-  }
+  const res = data as { previousQuantity: number; newQuantity: number };
+  return {
+    previousQuantity: Number(res.previousQuantity ?? 0),
+    newQuantity: Number(res.newQuantity ?? 0),
+  };
 }
 
 export async function seedSampleRetailInventory(
   storeId: string,
-  user: User,
+  user: AppUser,
   staffDisplayName: string
 ): Promise<void> {
   const samples: ProductInput[] = [
@@ -529,40 +437,8 @@ export async function seedSampleRetailInventory(
     },
   ];
 
-  const batch = writeBatch(db);
   for (const item of samples) {
-    const productId = generateId('prod');
-    const movementId = generateId('mov');
-    const productRef = doc(db, 'stores', storeId, 'products', productId);
-    const movementRef = doc(db, 'stores', storeId, 'movements', movementId);
-
-    batch.set(productRef, {
-      ...item,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(movementRef, {
-      productId,
-      productSku: item.sku,
-      productName: item.name,
-      type: 'INITIAL' as MovementType,
-      delta: item.quantity,
-      previousQuantity: 0,
-      newQuantity: item.quantity,
-      reference: 'DEMO-SEED',
-      note: 'นำเข้าข้อมูลสินค้าตัวอย่างร้านค้าปลีก',
-      performedByUid: user.uid,
-      performedByName: sanitizeStr(staffDisplayName, 120),
-      createdAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/products`);
+    await createProductWithInitialStock(storeId, user, staffDisplayName, item);
   }
 }
 

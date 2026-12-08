@@ -12,6 +12,7 @@ import { useInventory } from '../contexts/InventoryContext';
 import { seedSampleRetailInventory } from '../lib/inventoryService';
 import {
   formatCurrencyTHB,
+  formatDateTimeTH,
   formatNumber,
   getStockStatus,
   type Product,
@@ -252,12 +253,7 @@ export function OverviewView({
               {movements.slice(0, 7).map((mov) => {
                 const isPositive = mov.delta > 0;
                 const isNegative = mov.delta < 0;
-                const timeStr = mov.createdAt
-                  ? mov.createdAt.toDate().toLocaleString('th-TH', {
-                      dateStyle: 'short',
-                      timeStyle: 'short',
-                    })
-                  : 'เมื่อสักครู่';
+                const timeStr = formatDateTimeTH(mov.createdAt);
                 return (
                   <div key={mov.id} className="px-5 py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0">

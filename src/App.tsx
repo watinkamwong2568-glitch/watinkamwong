@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { InventoryProvider, useInventory } from './contexts/InventoryContext';
-import { AuthScreen, StoreOnboarding } from './components/AuthAndOnboarding';
+import { AuthScreen, SchemaSetupScreen, StoreOnboarding } from './components/AuthAndOnboarding';
 import { OverviewView } from './components/OverviewView';
 import { ProductsView } from './components/ProductsView';
 import { ScannerView } from './components/ScannerView';
@@ -45,6 +45,7 @@ function WorkspaceShell() {
     store,
     currentMember,
     products,
+    schemaMissing,
     signOutUser,
   } = useInventory();
 
@@ -88,6 +89,10 @@ function WorkspaceShell() {
 
   if (!user) {
     return <AuthScreen />;
+  }
+
+  if (schemaMissing) {
+    return <SchemaSetupScreen />;
   }
 
   if (!activeStoreId) {
